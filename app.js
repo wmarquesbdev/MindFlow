@@ -4,6 +4,21 @@ const SYNC_MARKER_KEY = 'mindflow-sync-v1';
 const SYNC_PENDING_KEY = 'mindflow-sync-pending-v1';
 const PREVIOUS_STORAGE_KEYS = ['daydream-v1', 'norte-diario-v1'];
 const APP_NAME = 'MindFlow';
+// Keep in step with package.json; a test checks both match.
+const APP_VERSION = '3.0.2';
+const RELEASE_NOTES = {
+  '3.0.2': {
+    title: 'Seus hábitos na ordem certa',
+    intro: 'Uma versão de ajustes finos para o uso diário.',
+    items: [
+      'Arraste ⠿ em “Editar hábitos” para colocar cada hábito na posição que quiser. A ordem vale também para a tela Hoje. Pelo teclado, use as setas ↑ e ↓ sobre o ⠿.',
+      'Hábitos arquivados ficam agrupados no fim da lista. Um hábito criado por engano, que nunca foi marcado, pode ser excluído.',
+      'Ctrl+K virou uma busca completa: encontra páginas, tarefas, notas, estudos e hábitos, e oferece ações rápidas como nova tarefa ou registrar gasto.',
+      'Quando uma atualização terminar de baixar, um aviso aparece em qualquer tela, sem precisar abrir Personalizar.',
+      'O aplicativo lembra o tamanho e a posição da janela, e se ela estava maximizada.'
+    ]
+  }
+};
 const HOME_SCENES = [
   { id: 'library', label: 'Biblioteca', detail: 'Ideia boa pede espaço' },
   { id: 'forest', label: 'Floresta', detail: 'Respira e vai' },
@@ -1367,13 +1382,26 @@ function renderHabitManager() {
   const title = $('#habit-dialog .modal-header h2');
   const copy = $('#habit-dialog .modal-header p:not(.section-label)');
   if (title) title.textContent = cycle ? `Hábitos de ${cycle.name}` : 'Ajuste seus hábitos';
-  if (copy) copy.textContent = 'Arquivar mantém o histórico deste ciclo e remove o hábito da lista de hoje.';
-  $('#habit-manager-list').innerHTML = habits.map(habit => `
-    <div class="habit-edit-row ${habit.active === false ? 'archived' : ''}">
-      <label>Hábito<input data-habit-field="title" data-habit-edit="${escapeHTML(habit.id)}" value="${escapeHTML(habit.title)}" /></label>
-      <label>Gatilho<input data-habit-field="cue" data-habit-edit="${escapeHTML(habit.id)}" value="${escapeHTML(habit.cue || '')}" placeholder="Opcional" /></label>
-      <button type="button" class="archive-habit" data-archive-habit="${escapeHTML(habit.id)}">${habit.active === false ? 'Reativar' : 'Arquivar'}</button>
-    </div>`).join('');
+  if (copy) copy.textContent = 'Arraste ⠿ para definir a ordem do dia. Arquivar mantém o histórico e tira o hábito da lista de hoje.';
+  const active = habits.filter(habit => habit.active !== false);
+  const archived = habits.filter(habit => habit.active === false);
+  const row = habit => {
+    const id = escapeHTML(habit.id);
+    const isArchived = habit.active === false;
+    const handle = isArchived
+      ? '<span class="habit-drag-handle is-placeholder" aria-hidden="true"></span>'
+      : `<button type="button" class="habit-drag-handle" data-habit-drag="${id}" title="Arraste para reordenar (ou use ↑/↓)" aria-label="Reordenar ${escapeHTML(habit.title)}. Use as setas para mover.">⠿</button>`;
+    const remove = habitHasRecords(habit.id) ? '' : `<button type="button" class="archive-habit delete-habit" data-delete-habit="${id}" title="Nunca foi marcado: pode ser excluído sem perder histórico">Excluir</button>`;
+    return `
+    <div class="habit-edit-row ${isArchived ? 'archived' : ''}" ${isArchived ? '' : `data-habit-row="${id}"`}>
+      ${handle}
+      <label>Hábito<input data-habit-field="title" data-habit-edit="${id}" value="${escapeHTML(habit.title)}" /></label>
+      <label>Gatilho<input data-habit-field="cue" data-habit-edit="${id}" value="${escapeHTML(habit.cue || '')}" placeholder="Opcional" /></label>
+      <div class="habit-row-actions"><button type="button" class="archive-habit" data-archive-habit="${id}">${isArchived ? 'Reativar' : 'Arquivar'}</button>${remove}</div>
+    </div>`;
+  };
+  $('#habit-manager-list').innerHTML = (active.length ? active.map(row).join('') : '<p class="updates-empty">Nenhum hábito ativo neste mês. Adicione o primeiro abaixo.</p>')
+    + (archived.length ? `<p class="habit-group-label">Arquivados · ${archived.length}</p>${archived.map(row).join('')}` : '');
   $$('[data-habit-edit]').forEach(input => input.oninput = event => {
     const habit = state.habitDefinitions.find(item => item.id === event.target.dataset.habitEdit);
     if (!habit) return;
@@ -1385,6 +1413,84 @@ function renderHabitManager() {
     if (!habit) return;
     habit.active = habit.active === false;
     save(); renderHabitManager(); renderHabits(); updateSummary();
+    showToast(habit.active ? `“${habit.title}” voltou para a lista de hoje.` : `“${habit.title}” arquivado. O histórico continua salvo.`);
+  });
+  $$('[data-delete-habit]').forEach(button => button.onclick = () => {
+    const habit = state.habitDefinitions.find(item => item.id === button.dataset.deleteHabit);
+    if (!habit || habitHasRecords(habit.id) || !confirm(`Excluir “${habit.title}”? Ele nunca foi marcado, então nenhum histórico será perdido.`)) return;
+    removeHabitDefinition(habit.id);
+    save(); renderHabitManager(); renderHabits(); updateSummary(); showToast('Hábito excluído.');
+  });
+  bindHabitReorder(active);
+}
+
+function habitHasRecords(id) {
+  return Object.values(state.habits).some(day => day && typeof day === 'object' && Object.hasOwn(day, id));
+}
+
+function removeHabitDefinition(id) {
+  state.habitDefinitions = state.habitDefinitions.filter(habit => habit.id !== id);
+  state.cycles.forEach(cycle => { cycle.habitIds = cycle.habitIds.filter(habitId => habitId !== id); });
+}
+
+function moveHabit(sourceId, targetId, after) {
+  const list = state.habitDefinitions;
+  if (sourceId === targetId) return false;
+  const from = list.findIndex(habit => habit.id === sourceId);
+  if (from < 0 || !list.some(habit => habit.id === targetId)) return false;
+  const [habit] = list.splice(from, 1);
+  const to = list.findIndex(item => item.id === targetId);
+  list.splice(to + (after ? 1 : 0), 0, habit);
+  return true;
+}
+
+function commitHabitOrder(focusId) {
+  save(); renderHabitManager(); renderHabits(); updateSummary();
+  if (focusId) $(`[data-habit-drag="${CSS.escape(focusId)}"]`)?.focus();
+}
+
+function bindHabitReorder(habits) {
+  const rows = $$('[data-habit-row]');
+  const clearMarks = () => rows.forEach(row => row.classList.remove('drop-before', 'drop-after', 'dragging'));
+  let draggedId = null;
+  $$('[data-habit-drag]').forEach(handle => {
+    const row = handle.closest('[data-habit-row]');
+    handle.onpointerdown = () => { row.draggable = true; };
+    handle.onpointerup = () => { row.draggable = false; };
+    handle.onkeydown = event => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      const index = habits.findIndex(habit => habit.id === handle.dataset.habitDrag);
+      const neighbor = habits[index + (event.key === 'ArrowUp' ? -1 : 1)];
+      if (neighbor && moveHabit(handle.dataset.habitDrag, neighbor.id, event.key === 'ArrowDown')) commitHabitOrder(handle.dataset.habitDrag);
+    };
+  });
+  rows.forEach(row => {
+    row.ondragstart = event => {
+      draggedId = row.dataset.habitRow;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', draggedId);
+      requestAnimationFrame(() => row.classList.add('dragging'));
+    };
+    row.ondragend = () => { row.draggable = false; draggedId = null; clearMarks(); };
+    row.ondragover = event => {
+      if (!draggedId || draggedId === row.dataset.habitRow) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      const rect = row.getBoundingClientRect();
+      const after = event.clientY > rect.top + rect.height / 2;
+      rows.forEach(item => item !== row && item.classList.remove('drop-before', 'drop-after'));
+      row.classList.toggle('drop-after', after);
+      row.classList.toggle('drop-before', !after);
+    };
+    row.ondragleave = event => { if (!row.contains(event.relatedTarget)) row.classList.remove('drop-before', 'drop-after'); };
+    row.ondrop = event => {
+      event.preventDefault();
+      const after = row.classList.contains('drop-after');
+      const sourceId = draggedId;
+      clearMarks();
+      if (sourceId && moveHabit(sourceId, row.dataset.habitRow, after)) commitHabitOrder();
+    };
   });
 }
 
@@ -2483,6 +2589,8 @@ function bindDialogs() {
     state.habitDefinitions.push(habit);
     if (cycle && !cycle.habitIds.includes(habit.id)) cycle.habitIds.push(habit.id);
     save(); $('#add-habit-form').reset(); renderHabitManager(); renderHabits(); updateSummary(); showToast('Novo hábito adicionado.');
+    $(`[data-habit-row="${CSS.escape(habit.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: state.settings.reducedMotion ? 'instant' : 'smooth' });
+    $('#new-habit-title').focus();
   };
   habitDialog.addEventListener('close', () => { renderAll(); });
   $('#open-cycle-form').onclick = () => openCycleEditor();
@@ -2687,26 +2795,60 @@ function bindApp() {
 
 function bindDesktopUpdates() {
   const api = window.mindflowDesktop;
-  if (!api) { $('#app-update-message').textContent = 'Você está usando o navegador. No app Windows, as próximas versões são baixadas automaticamente.'; $('#app-update-check').hidden = true; return; }
+  $('#open-whats-new').onclick = () => openWhatsNew(APP_VERSION);
+  if (!api) { $('#app-version').textContent = `MindFlow ${APP_VERSION}`; $('#app-update-message').textContent = 'Você está usando o navegador. No app Windows, as próximas versões são baixadas automaticamente.'; $('#app-update-check').hidden = true; return; }
+  let bannerDismissed = false;
   const render = value => {
     $('#app-version').textContent = `MindFlow ${value.version}`;
     $('#app-update-message').textContent = value.message;
     $('#app-update-check').disabled = ['checking', 'downloading', 'unavailable', 'ready'].includes(value.status);
     $('#app-update-install').hidden = value.status !== 'ready';
+    $('#update-banner').hidden = value.status !== 'ready' || bannerDismissed;
   };
   api.onUpdate(render); api.getUpdate().then(render);
   $('#app-update-check').onclick = () => api.checkUpdates().then(render);
-  $('#app-update-install').onclick = async () => {
+  const install = async () => {
     if (timerRunning) { showToast('Pause ou conclua seu foco antes de reiniciar.'); return; }
     await flushSharedState();
     if (sharedPending || sharedSaving || sharedConflict) { showToast('Aguarde seus dados serem salvos antes de reiniciar.'); return; }
     if (!await api.installUpdate()) showToast('A atualização ainda não está pronta para instalar.');
   };
+  $('#app-update-install').onclick = install;
+  $('#update-banner-install').onclick = install;
+  $('#update-banner-dismiss').onclick = () => { bannerDismissed = true; $('#update-banner').hidden = true; showToast('Tudo bem. A atualização será aplicada na próxima vez que você abrir o app.'); };
+}
+
+function openWhatsNew(version) {
+  const notes = RELEASE_NOTES[version];
+  if (!notes) return false;
+  $('#whats-new-kicker').textContent = `NOVIDADES · VERSÃO ${version}`;
+  $('#whats-new-title').textContent = notes.title;
+  $('#whats-new-intro').textContent = notes.intro;
+  $('#whats-new-list').replaceChildren(...notes.items.map(text => { const item = document.createElement('li'); item.textContent = text; return item; }));
+  const dialog = $('#whats-new-dialog');
+  if (!dialog.open) dialog.showModal();
+  return true;
+}
+
+// Decides whether this launch should present the release notes. New people skip them: the welcome flow already explains the app.
+function whatsNewDecision(settings, experience, name, version = APP_VERSION) {
+  if (settings?.lastSeenVersion === version) return 'none';
+  if (!experience?.configured || !String(name || '').trim()) return 'mark';
+  return RELEASE_NOTES[version] ? 'show' : 'mark';
+}
+
+function presentWhatsNew() {
+  const decision = whatsNewDecision(state.settings, state.experience, profileName());
+  if (decision === 'none' || document.querySelector('dialog[open]')) return;
+  state.settings.lastSeenVersion = APP_VERSION;
+  save();
+  if (decision === 'show') openWhatsNew(APP_VERSION);
 }
 
 initializeSharedState().catch(() => setSyncStatus('Dados salvos neste navegador')).finally(() => {
   renderAll(); bindApp(); loadNews({ force: false });
   $('.app-shell').inert = false; $('.app-shell').setAttribute('aria-busy', 'false'); $('#app-loading').hidden = true;
+  setTimeout(presentWhatsNew, 700);
 });
 // Keep a tab left open overnight on the correct day without losing unsaved form input.
 function refreshCalendarDay() {
@@ -2904,22 +3046,96 @@ function prepareFocusSession(minutes, mode) {
   if (mode === 'focus') { state.settings.focusDuration = minutes; save(); }
   dispatchFocus({ action: 'configure', minutes, mode });
 }
+const QUICK_ACTIONS = [
+  { id: 'new-task', label: 'Nova tarefa', detail: 'Criar com data, prioridade e próxima ação', keywords: 'criar adicionar tarefa todo' },
+  { id: 'capture', label: 'Capturar ideia', detail: 'Vai direto para A fazer', keywords: 'anotar rapido lembrete inbox' },
+  { id: 'habits', label: 'Editar e reordenar hábitos', detail: 'Hábitos do mês atual', keywords: 'habito ordem arrastar arquivar' },
+  { id: 'focus', label: 'Começar um bloco de foco', detail: 'Inicia o timer com a duração escolhida', keywords: 'pomodoro timer concentrar' },
+  { id: 'new-note', label: 'Nova nota', detail: 'Abrir o caderno', keywords: 'escrever caderno ideia' },
+  { id: 'expense', label: 'Registrar gasto', detail: 'Conta ou Pix', keywords: 'financas despesa saida dinheiro pix pagar' },
+  { id: 'income', label: 'Registrar entrada', detail: 'Pagamento ou extra', keywords: 'financas salario receita dinheiro' },
+  { id: 'theme', label: 'Alternar modo claro/escuro', detail: 'Aparência', keywords: 'tema escuro claro dark light' },
+  { id: 'backup', label: 'Baixar backup JSON', detail: 'Seus dados', keywords: 'exportar copia seguranca dados' }
+];
+
+// Pure lookup so it can be tested without a DOM; pages come from the sidebar.
+function quickSearchResults(query = '', data = state, pages = []) {
+  const text = String(query || '').trim();
+  const results = [];
+  const add = (type, items, limit) => items.slice(0, limit).forEach(item => results.push({ type, ...item }));
+  add('action', QUICK_ACTIONS.filter(action => !text || matchesSearch(`${action.label} ${action.keywords}`, text)).map(({ id, label, detail }) => ({ id, label, detail })), text ? 4 : 3);
+  add('page', pages.filter(page => !text || matchesSearch(`${page.label} ${page.id}`, text)).map(page => ({ id: page.id, label: page.label, detail: 'Página' })), 13);
+  if (text.length < 2) return results;
+  const tasks = (data.tasks || []).filter(task => matchesSearch(`${task.title} ${task.note} ${task.description}`, text))
+    .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'));
+  add('task', tasks.map(task => ({ id: task.id, label: task.title, detail: `Tarefa · ${STATUS[task.status] || 'A fazer'}${task.date ? ` · ${formatTaskDate(task.date)}` : ''}` })), 5);
+  add('note', (data.notes || []).filter(note => matchesSearch(`${note.title} ${note.body} ${note.category}`, text)).map(note => ({ id: note.id, label: note.title, detail: `Nota · ${note.category}` })), 4);
+  add('study', (data.learning || []).filter(item => matchesSearch(`${item.title} ${item.author} ${item.category}`, text)).map(item => ({ id: item.id, label: item.title, detail: `${item.type === 'course' ? 'Curso' : 'Leitura'} · ${progress(item.current, item.total)}%` })), 4);
+  const cycle = data === state ? cycleForDay(DATE_KEY) : null;
+  const habits = (data.habitDefinitions || []).filter(habit => habit.active !== false && (!cycle || habit.cycleId === cycle.id) && matchesSearch(`${habit.title} ${habit.cue}`, text));
+  add('habit', habits.map(habit => ({ id: habit.id, label: habit.title, detail: `Hábito${habit.cue ? ` · ${habit.cue}` : ''}` })), 4);
+  return results;
+}
+
+function runQuickResult(result) {
+  const focusTitle = () => { $('#page-title').tabIndex = -1; $('#page-title').focus({ preventScroll: true }); };
+  if (result.type === 'page') { setRoute(result.id); focusTitle(); return; }
+  if (result.type === 'task') { const task = state.tasks.find(item => item.id === result.id); setRoute('tarefas'); if (task) openTaskEditor(task); return; }
+  if (result.type === 'note') { const note = state.notes.find(item => item.id === result.id); setRoute('notas'); if (note) openNoteEditor(note); return; }
+  if (result.type === 'study') { const item = state.learning.find(entry => entry.id === result.id); setRoute('biblioteca'); if (item) openLearningEditor(item); return; }
+  if (result.type === 'habit') { setTodayDate(DATE_KEY); setRoute('hoje'); return; }
+  switch (result.id) {
+    case 'new-task': openTaskEditor(); break;
+    case 'capture': $('#open-capture').click(); break;
+    case 'habits': setTodayDate(DATE_KEY); setRoute('hoje'); $('#open-habit-manager').click(); break;
+    case 'focus': setRoute('foco'); if (!timerRunning && timerSeconds > 0) setTimerRunning(true); $('#timer-start').focus(); break;
+    case 'new-note': setRoute('notas'); openNoteEditor(); break;
+    case 'expense': setRoute('financas'); openFinanceEditor('', 'expense'); break;
+    case 'income': setRoute('financas'); openFinanceEditor('', 'income'); break;
+    case 'theme': $('#theme-toggle').click(); break;
+    case 'backup': exportCurrentState(); break;
+  }
+}
+
 function setupQuickNavigation() {
-  const button = document.createElement('button'); button.className = 'secondary-button quick-nav-button'; button.id = 'open-quick-nav'; button.textContent = 'Ir para…'; button.title = 'Navegar pelo MindFlow (Ctrl+K)';
+  const button = document.createElement('button'); button.className = 'secondary-button quick-nav-button'; button.id = 'open-quick-nav'; button.innerHTML = 'Buscar… <kbd>Ctrl K</kbd>'; button.title = 'Buscar páginas, tarefas, notas, estudos e ações (Ctrl+K)';
   $('.topbar-actions').prepend(button);
-  const dialog = document.createElement('dialog'); dialog.className = 'modal quick-nav'; dialog.setAttribute('aria-label', 'Navegação rápida');
-  dialog.innerHTML = '<form method="dialog" class="quick-nav-header"><label>Encontre uma página<input type="search" id="quick-nav-search" placeholder="Hoje, finanças, estudos…" autocomplete="off"></label><button class="icon-button" aria-label="Fechar navegação rápida">×</button></form><div id="quick-nav-results"></div><p class="support-note">Tab para escolher · Enter para abrir · Esc para fechar</p>';
+  const dialog = document.createElement('dialog'); dialog.className = 'modal quick-nav'; dialog.setAttribute('aria-label', 'Busca rápida');
+  dialog.innerHTML = '<form method="dialog" class="quick-nav-header"><label>Buscar no MindFlow<input type="search" id="quick-nav-search" placeholder="Página, tarefa, nota, estudo ou ação…" autocomplete="off"></label><button class="icon-button" aria-label="Fechar busca">×</button></form><div id="quick-nav-results" role="list"></div><p class="support-note">↑ ↓ para escolher · Enter para abrir · Esc para fechar</p>';
   document.body.append(dialog);
   const input = $('#quick-nav-search');
+  const groups = { action: 'Ações rápidas', page: 'Páginas', task: 'Tarefas', note: 'Notas', study: 'Estudos', habit: 'Hábitos de hoje' };
   const render = () => {
-    const pages = $$('.nav-item').filter(item => matchesSearch(`${item.textContent} ${item.dataset.route}`, input.value));
-    $('#quick-nav-results').replaceChildren();
-    pages.forEach(page => { const item = document.createElement('button'); item.className = 'quick-nav-result'; item.textContent = page.textContent.trim(); item.onclick = () => { dialog.close(); setRoute(page.dataset.route); $('#page-title').tabIndex = -1; $('#page-title').focus({ preventScroll: true }); }; $('#quick-nav-results').append(item); });
-    if (!pages.length) $('#quick-nav-results').textContent = 'Nenhuma página encontrada.';
+    const pages = $$('.nav-item').map(item => ({ id: item.dataset.route, label: item.textContent.trim() }));
+    const results = quickSearchResults(input.value, state, pages);
+    const target = $('#quick-nav-results');
+    target.replaceChildren();
+    let group = '';
+    results.forEach(result => {
+      if (result.type !== group) {
+        group = result.type;
+        const heading = document.createElement('p'); heading.className = 'quick-nav-group'; heading.textContent = groups[group]; target.append(heading);
+      }
+      const item = document.createElement('button'); item.type = 'button'; item.className = 'quick-nav-result'; item.setAttribute('role', 'listitem');
+      const label = document.createElement('strong'); label.textContent = result.label;
+      const detail = document.createElement('small'); detail.textContent = result.detail;
+      item.append(label, detail);
+      item.onclick = () => { dialog.close(); runQuickResult(result); };
+      target.append(item);
+    });
+    if (!results.length) target.textContent = 'Nada encontrado. Tente outra palavra.';
   };
   button.onclick = () => { input.value = ''; render(); dialog.showModal(); input.focus(); };
   input.oninput = render;
-  input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); $('#quick-nav-results button')?.click(); } if (event.key === 'ArrowDown') { event.preventDefault(); $('#quick-nav-results button')?.focus(); } };
+  input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); $('#quick-nav-results button')?.click(); } };
+  dialog.addEventListener('keydown', event => {
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    const stops = [input, ...$$('#quick-nav-results button')];
+    const index = stops.indexOf(document.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    stops[Math.max(0, Math.min(stops.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))].focus();
+  });
   document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) { event.preventDefault(); button.click(); } });
 }
 setInterval(() => refreshVisibleNews(true), 5 * 60 * 1000);

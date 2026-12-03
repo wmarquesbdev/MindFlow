@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const { app, BrowserWindow, shell, session, ipcMain, screen, autoUpdater } = require('electron');
 const { FocusClock } = require('./focus-clock');
 const { createUpdater } = require('./desktop-updates');
+const { MIN_SIZE, loadWindowState, saveWindowState } = require('./window-state');
 
 const isSquirrelEvent = require('electron-squirrel-startup');
 if (isSquirrelEvent) app.quit();
@@ -102,11 +103,14 @@ async function startLocalServer() {
 
 function createWindow(port) {
   localOrigin = `http://${HOST}:${port}`;
+  const windowStateFile = path.join(app.getPath('userData'), 'window-state.json');
+  const saved = loadWindowState(windowStateFile, screen.getAllDisplays());
   const window = new BrowserWindow({
-    width: 1260,
-    height: 820,
-    minWidth: 760,
-    minHeight: 600,
+    width: saved.width,
+    height: saved.height,
+    ...(saved.x === undefined ? {} : { x: saved.x, y: saved.y }),
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     show: false,
     backgroundColor: '#151a18',
     autoHideMenuBar: true,
@@ -114,9 +118,10 @@ function createWindow(port) {
     webPreferences: { preload, nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, backgroundThrottling: false }
   });
   mainWindow = window;
+  window.on('close', () => saveWindowState(windowStateFile, window));
   window.on('minimize', () => { if (clock.snapshot().running) openMini(); });
   window.on('closed', () => { if (miniWindow && !miniWindow.isDestroyed()) miniWindow.close(); });
-  if (!smokeTest) window.once('ready-to-show', () => window.show());
+  if (!smokeTest) window.once('ready-to-show', () => { if (saved.maximized) window.maximize(); window.show(); });
   window.loadURL(localOrigin);
   if (smokeTest) window.webContents.once('did-finish-load', async () => {
     try {

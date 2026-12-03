@@ -24,6 +24,8 @@ Para testar o app desktop a partir do código, use `npm.cmd run desktop`. Para g
 
 ## O que tem
 
+**3.0.2 · Seus hábitos na ordem certa:** arraste ⠿ em **Editar hábitos** para definir a ordem do check do dia (ou use ↑/↓ pelo teclado). Hábitos arquivados ficam agrupados no fim, e os criados por engano podem ser excluídos se nunca foram marcados. **Ctrl+K** agora busca tarefas, notas, estudos e hábitos, além de ações rápidas. O app desktop avisa em qualquer tela quando uma atualização está pronta, mostra as novidades de cada versão e lembra o tamanho e a posição da janela.
+
 **3.0.1 · Seu mês no fluxo:** a tela Hoje agora abre dias anteriores para completar registros esquecidos. Em Meus meses, o calendário também funciona como agenda: planeje tarefas futuras, revise o que passou e mantenha tudo sincronizado com o quadro. A linguagem e o visual ficaram mais leves, e Zoro, Sanji, Nami e Gojo chegaram aos avatares offline.
 
 A experiência 3.0 continua presente: boas-vindas com apelido e avatar, cenários para a Home, guia opcional, Estúdio de personalização e descrição completa nas tarefas. Quem já usava o MindFlow mantém os dados e não precisa repetir a configuração.
@@ -36,7 +38,7 @@ Hábitos por mês com capas, tarefas em lista ou Kanban, notas, estudos com prog
 
 A partir da **2.8.0 instalada no Windows**, o app verifica e baixa novas versões em segundo plano. Em **Personalizar**, consulte o estado e reinicie para aplicar. Quem usa 2.7 ou anterior precisa instalar a 2.8 uma vez. Durante o foco, minimize o app para manter o timer ativo; fechar o aplicativo encerra o timer.
 
-Alterações feitas neste código local não chegam automaticamente a outros PCs. Para distribuir a 3.0, é preciso gerar e publicar uma release Windows completa; o instalador ainda não é assinado.
+Alterações feitas neste código local não chegam automaticamente a outros PCs. Para distribuir uma nova versão, é preciso gerar e publicar uma release Windows completa; o instalador ainda não é assinado.
 
 ## Seus dados
 
